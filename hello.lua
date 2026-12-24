@@ -11,9 +11,9 @@ local cam = workspace.CurrentCamera
 local hIdx, rIdx = 1, 1
 local hunter, runner = nil, nil
 local camMode = "none"
-local arrowOn, lineOn, hHlOn, rHlOn, isolateOn, uiHidden, gameGuiHidden = true, true, true, true, false, false, false
+local arrowOn, lineOn, hHlOn, rHlOn, optOn, isolateOn, uiHidden, gameGuiHidden = true, true, true, true, false, false, false, false
 local bd, lastRaw, bounties = nil, nil, {}
-local savedParts, savedTex, savedL, savedGuis, savedChars = {}, {}, {}, {}, {}
+local savedParts, savedTex, savedL, savedGuis, savedChars, savedOpt = {}, {}, {}, {}, {}, {}
 
 local function fmt(n)
 	n = math.max(0, math.floor(tonumber(n) or 0))
@@ -84,13 +84,96 @@ local function paintCharBlack(char)
 	end
 end
 
+local function toggleOpt()
+	optOn = not optOn
+	if optOn then
+		savedOpt.Shadows = Lighting.GlobalShadows
+		savedOpt.FogEnd = Lighting.FogEnd
+		savedOpt.Brightness = Lighting.Brightness
+		Lighting.GlobalShadows = false
+		Lighting.FogEnd = 9e9
+		pcall(function()
+			savedOpt.Decor = workspace.Terrain.Decoration
+			savedOpt.Water = workspace.Terrain.WaterTransparency
+			workspace.Terrain.Decoration = false
+			workspace.Terrain.WaterTransparency = 1
+		end)
+		for _, o in Lighting:GetChildren() do
+			if o:IsA("PostEffect") or o:IsA("Atmosphere") or o:IsA("Clouds") then
+				if savedOpt[o] == nil then savedOpt[o] = o:IsA("Atmosphere") and o.Density or o.Enabled end
+				if o:IsA("Atmosphere") then o.Density = 0 else o.Enabled = false end
+			end
+		end
+		for _, o in workspace:GetDescendants() do
+			if o == lineBeam or o:IsDescendantOf(arrowM) then continue end
+			if o:IsA("Texture") or o:IsA("Decal") then
+				if savedOpt[o] == nil then savedOpt[o] = o.Transparency end
+				o.Transparency = 1
+			elseif o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") or o:IsA("Smoke") or o:IsA("Fire") or o:IsA("Sparkles") or o:IsA("Light") then
+				if savedOpt[o] == nil then savedOpt[o] = o.Enabled end
+				o.Enabled = false
+			elseif o:IsA("BasePart") then
+				if savedOpt[o] == nil then savedOpt[o] = {m = o.Material, cs = o.CastShadow} end
+				o.Material = Enum.Material.SmoothPlastic
+				o.CastShadow = false
+				if o:IsA("MeshPart") then
+					savedOpt["tex_" .. tostring(o)] = o.TextureID
+					o.TextureID = ""
+				end
+			end
+		end
+	else
+		Lighting.GlobalShadows = savedOpt.Shadows ~= false
+		Lighting.FogEnd = savedOpt.FogEnd or 100000
+		Lighting.Brightness = savedOpt.Brightness or 2
+		pcall(function()
+			workspace.Terrain.Decoration = savedOpt.Decor ~= false
+			workspace.Terrain.WaterTransparency = savedOpt.Water or 0.3
+		end)
+		for o, v in savedOpt do
+			if typeof(o) == "Instance" and o.Parent then
+				if o:IsA("BasePart") and type(v) == "table" then
+					o.Material = v.m
+					o.CastShadow = v.cs
+				elseif o:IsA("Decal") or o:IsA("Texture") then
+					o.Transparency = v
+				elseif o:IsA("Atmosphere") then
+					o.Density = v
+				else
+					o.Enabled = v
+				end
+			end
+		end
+		table.clear(savedOpt)
+	end
+end
+
 local function toggleIsolate()
 	isolateOn = not isolateOn
 	if isolateOn then
 		savedL.Shadows = Lighting.GlobalShadows
-		pcall(function() savedL.Decor = workspace.Terrain.Decoration; savedL.Water = workspace.Terrain.WaterTransparency end)
+		savedL.FogEnd = Lighting.FogEnd
+		savedL.Ambient = Lighting.Ambient
+		savedL.OutdoorAmbient = Lighting.OutdoorAmbient
 		Lighting.GlobalShadows = false
-		pcall(function() workspace.Terrain.Decoration = false; workspace.Terrain.WaterTransparency = 1 end)
+		Lighting.FogEnd = 9e9
+		Lighting.Ambient = Color3.new(1, 1, 1)
+		Lighting.OutdoorAmbient = Color3.new(1, 1, 1)
+		pcall(function()
+			savedL.Decor = workspace.Terrain.Decoration
+			savedL.Water = workspace.Terrain.WaterTransparency
+			workspace.Terrain.Decoration = false
+			workspace.Terrain.WaterTransparency = 1
+		end)
+		for _, o in Lighting:GetChildren() do
+			if o:IsA("Sky") then
+				savedL[o] = o.Parent
+				o.Parent = nil
+			elseif o:IsA("PostEffect") or o:IsA("Atmosphere") or o:IsA("Clouds") then
+				if savedTex[o] == nil then savedTex[o] = o:IsA("Atmosphere") and o.Density or o.Enabled end
+				if o:IsA("Atmosphere") then o.Density = 0 else o.Enabled = false end
+			end
+		end
 		for _, o in workspace:GetDescendants() do
 			if o:IsDescendantOf(arrowM) or o == lineBeam then continue end
 			if isPlayerPart(o) then
@@ -101,7 +184,7 @@ local function toggleIsolate()
 			elseif o:IsA("Decal") or o:IsA("Texture") then
 				if savedTex[o] == nil then savedTex[o] = o.Transparency end
 				o.Transparency = 1
-			elseif o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") then
+			elseif o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") or o:IsA("Smoke") or o:IsA("Fire") or o:IsA("Sparkles") or o:IsA("Light") then
 				if savedTex[o] == nil then savedTex[o] = o.Enabled end
 				o.Enabled = false
 			end
@@ -109,12 +192,22 @@ local function toggleIsolate()
 		for _, p in Players:GetPlayers() do paintCharBlack(p.Character) end
 	else
 		Lighting.GlobalShadows = savedL.Shadows ~= false
-		pcall(function() workspace.Terrain.Decoration = savedL.Decor ~= false; workspace.Terrain.WaterTransparency = savedL.Water or 0.3 end)
+		Lighting.FogEnd = savedL.FogEnd or 100000
+		if savedL.Ambient then Lighting.Ambient = savedL.Ambient end
+		if savedL.OutdoorAmbient then Lighting.OutdoorAmbient = savedL.OutdoorAmbient end
+		for o, parent in savedL do
+			if typeof(o) == "Instance" and o:IsA("Sky") then o.Parent = parent end
+		end
+		pcall(function()
+			workspace.Terrain.Decoration = savedL.Decor ~= false
+			workspace.Terrain.WaterTransparency = savedL.Water or 0.3
+		end)
 		for p, t in savedParts do if p and p.Parent then p.LocalTransparencyModifier = t end end
 		table.clear(savedParts)
 		for o, v in savedTex do
 			if o and o.Parent then
 				if o:IsA("Decal") or o:IsA("Texture") then o.Transparency = v
+				elseif o:IsA("Atmosphere") then o.Density = v
 				else o.Enabled = v end
 			end
 		end
@@ -127,6 +220,7 @@ local function toggleIsolate()
 			end
 		end
 		table.clear(savedChars)
+		table.clear(savedL)
 	end
 end
 
@@ -205,8 +299,9 @@ local hNext = mkBtn(">", UDim2.fromOffset(30, 24), UDim2.fromOffset(157, 72), ri
 local arrBtn = mkBtn("Arrow: ON", UDim2.fromOffset(86, 24), UDim2.fromOffset(8, 102), rightF, Color3.fromRGB(40, 130, 80))
 local lineBtn = mkBtn("Line: ON", UDim2.fromOffset(87, 24), UDim2.fromOffset(100, 102), rightF, Color3.fromRGB(40, 130, 80))
 local hHlBtn = mkBtn("Hunter HL: ON", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 132), rightF, Color3.fromRGB(40, 100, 160))
-local hSearch = mkSearch(UDim2.fromOffset(8, 162), rightF)
-local hList = mkList(UDim2.fromOffset(8, 192), UDim2.new(0, 179, 1, -236), rightF)
+local optBtn = mkBtn("Optimize [O]: OFF", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 162), rightF, Color3.fromRGB(70, 50, 110))
+local hSearch = mkSearch(UDim2.fromOffset(8, 192), rightF)
+local hList = mkList(UDim2.fromOffset(8, 222), UDim2.new(0, 179, 1, -266), rightF)
 local uiBtn = mkBtn("Hide Controls [H]", UDim2.fromOffset(179, 24), UDim2.new(0, 8, 1, -34), rightF, Color3.fromRGB(90, 90, 100), false)
 
 local function refresh()
@@ -219,8 +314,8 @@ local function refresh()
 	rLight.Parent, rLight.Adornee = (rHlOn and runner.Character) or nil, runner.Character
 	arrowM.Parent = arrowOn and workspace or nil
 	lineBeam.Enabled = lineOn
-	if camMode == "hunter" and hunter.Character then cam.CameraSubject = hunter.Character:FindFirstChildOfClass("Humanoid")
-	elseif camMode == "runner" and runner.Character then cam.CameraSubject = runner.Character:FindFirstChildOfClass("Humanoid")
+	if camMode == "hunter" and hunter.Character then cam.CameraSubject = hunter.Character:FindFirstChildOfClass("Humanoid") or hunter.Character:FindFirstChild("HumanoidRootPart")
+	elseif camMode == "runner" and runner.Character then cam.CameraSubject = runner.Character:FindFirstChildOfClass("Humanoid") or runner.Character:FindFirstChild("HumanoidRootPart")
 	elseif lp.Character then cam.CameraSubject = lp.Character:FindFirstChildOfClass("Humanoid") end
 end
 
@@ -237,11 +332,13 @@ local function rebuildLists()
 	table.sort(rSorted, function(a, b)
 		local ba = bounties[a.UserId] or bounties[a.Name] or 0
 		local bb = bounties[b.UserId] or bounties[b.Name] or 0
-		return ba > bb
+		if ba ~= bb then return ba > bb end
+		return string.lower(a.DisplayName) < string.lower(b.DisplayName)
 	end)
 	local rCount = 0
 	for _, p in rSorted do
-		if rQ == "" or string.find(string.lower(p.DisplayName .. " " .. p.Name), rQ, 1, true) then
+		local hay = string.lower((p.DisplayName or "") .. " " .. (p.Name or ""))
+		if rQ == "" or string.find(hay, rQ, 1, true) then
 			rCount += 1
 			local bVal = bounties[p.UserId] or bounties[p.Name] or 0
 			local btn = mkBtn(string.format("%s (%s)", p.DisplayName, fmt(bVal)), UDim2.fromOffset(170, 24), UDim2.new(), rList, (p == runner) and Color3.fromRGB(160, 50, 50) or Color3.fromRGB(36, 40, 48), false)
@@ -254,10 +351,11 @@ local function rebuildLists()
 	rList.CanvasSize = UDim2.fromOffset(0, rCount * 28)
 
 	local hSorted = table.clone(plrs)
-	table.sort(hSorted, function(a, b) return a.DisplayName < b.DisplayName end)
+	table.sort(hSorted, function(a, b) return string.lower(a.DisplayName) < string.lower(b.DisplayName) end)
 	local hCount = 0
 	for _, p in hSorted do
-		if hQ == "" or string.find(string.lower(p.DisplayName .. " " .. p.Name), hQ, 1, true) then
+		local hay = string.lower((p.DisplayName or "") .. " " .. (p.Name or ""))
+		if hQ == "" or string.find(hay, hQ, 1, true) then
 			hCount += 1
 			local btn = mkBtn(p.DisplayName, UDim2.fromOffset(170, 24), UDim2.new(), hList, (p == hunter) and Color3.fromRGB(40, 100, 160) or Color3.fromRGB(36, 40, 48), false)
 			btn.MouseButton1Click:Connect(function()
@@ -299,6 +397,12 @@ local function toggleGameGuis()
 		end
 		table.clear(savedGuis)
 	end
+end
+
+local function toggleOptBtn()
+	toggleOpt()
+	optBtn.Text = optOn and "Optimize [O]: ON" or "Optimize [O]: OFF"
+	optBtn.BackgroundColor3 = optOn and Color3.fromRGB(160, 90, 30) or Color3.fromRGB(70, 50, 110)
 end
 
 local function toggleIsoBtn()
@@ -344,11 +448,15 @@ rHlBtn.MouseButton1Click:Connect(function()
 	rHlOn = not rHlOn; rHlBtn.Text = rHlOn and "Runner HL: ON" or "Runner HL: OFF"
 	rHlBtn.BackgroundColor3 = rHlOn and Color3.fromRGB(160, 50, 50) or Color3.fromRGB(44, 48, 58); refresh()
 end)
+optBtn.MouseButton1Click:Connect(toggleOptBtn)
 isoBtn.MouseButton1Click:Connect(toggleIsoBtn)
 gameGuiBtn.MouseButton1Click:Connect(toggleGameGuis)
 uiBtn.MouseButton1Click:Connect(toggleUiBtn)
 rSearch:GetPropertyChangedSignal("Text"):Connect(rebuildLists)
 hSearch:GetPropertyChangedSignal("Text"):Connect(rebuildLists)
+
+Players.PlayerAdded:Connect(function() refresh(); rebuildLists() end)
+Players.PlayerRemoving:Connect(function() task.defer(function() refresh(); rebuildLists() end) end)
 
 UIS.InputBegan:Connect(function(input, gp)
 	if gp then return end
@@ -359,7 +467,8 @@ UIS.InputBegan:Connect(function(input, gp)
 	elseif input.KeyCode == Enum.KeyCode.F then selectHighest()
 	elseif input.KeyCode == Enum.KeyCode.H then toggleUiBtn()
 	elseif input.KeyCode == Enum.KeyCode.G then toggleGameGuis()
-	elseif input.KeyCode == Enum.KeyCode.X then toggleIsoBtn() end
+	elseif input.KeyCode == Enum.KeyCode.X then toggleIsoBtn()
+	elseif input.KeyCode == Enum.KeyCode.O then toggleOptBtn() end
 end)
 
 Run.RenderStepped:Connect(function()
