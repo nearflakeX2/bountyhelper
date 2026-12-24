@@ -4,15 +4,16 @@ local H = game:GetService("HttpService")
 local Run = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local StarterGui = game:GetService("StarterGui")
+local UIS = game:GetService("UserInputService")
 
 local lp = Players.LocalPlayer
 local cam = workspace.CurrentCamera
 local hIdx, rIdx = 1, 1
 local hunter, runner = nil, nil
 local camMode = "none"
-local arrowOn, lineOn, hHlOn, rHlOn, optOn, uiHidden, gameGuiHidden = true, true, true, true, false, false, false
+local arrowOn, lineOn, hHlOn, rHlOn, isolateOn, uiHidden, gameGuiHidden = true, true, true, true, false, false, false
 local bd, lastRaw, bounties = nil, nil, {}
-local savedParts, savedTex, savedL, savedGuis = {}, {}, {}, {}
+local savedParts, savedTex, savedL, savedGuis, savedChars = {}, {}, {}, {}, {}
 
 local function fmt(n)
 	n = math.max(0, math.floor(tonumber(n) or 0))
@@ -61,55 +62,71 @@ lineBeam.Width0, lineBeam.Width1, lineBeam.FaceCamera = 0.25, 0.25, true
 local att0, att1 = Instance.new("Attachment"), Instance.new("Attachment")
 lineBeam.Attachment0, lineBeam.Attachment1 = att0, att1
 
-local function distToSeg(p, a, b)
-	local ab = b - a
-	local t = math.clamp((p - a):Dot(ab) / math.max(ab:Dot(ab), 0.001), 0, 1)
-	return (p - (a + ab * t)).Magnitude
+local function isPlayerPart(o)
+	for _, p in Players:GetPlayers() do
+		if p.Character and o:IsDescendantOf(p.Character) then return true end
+	end
+	return false
 end
-local function toggleOpt()
-	optOn = not optOn
-	if optOn then
+
+local function paintCharBlack(char)
+	if not char then return end
+	for _, o in char:GetDescendants() do
+		if o:IsA("BasePart") then
+			if not savedChars[o] then savedChars[o] = {c = o.Color, m = o.Material, t = o.LocalTransparencyModifier} end
+			o.Color = Color3.new(0, 0, 0)
+			o.Material = Enum.Material.SmoothPlastic
+			o.LocalTransparencyModifier = 0
+		elseif o:IsA("Decal") or o:IsA("Texture") then
+			if savedTex[o] == nil then savedTex[o] = o.Transparency end
+			o.Transparency = 1
+		end
+	end
+end
+
+local function toggleIsolate()
+	isolateOn = not isolateOn
+	if isolateOn then
 		savedL.Shadows = Lighting.GlobalShadows
-		pcall(function() savedL.Decor = workspace.Terrain.Decoration end)
+		pcall(function() savedL.Decor = workspace.Terrain.Decoration; savedL.Water = workspace.Terrain.WaterTransparency end)
 		Lighting.GlobalShadows = false
 		pcall(function() workspace.Terrain.Decoration = false; workspace.Terrain.WaterTransparency = 1 end)
 		for _, o in workspace:GetDescendants() do
-			if o:IsA("Texture") or o:IsA("Decal") then savedTex[o] = o.Transparency; o.Transparency = 1
-			elseif o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") then if o ~= lineBeam then savedTex[o] = o.Enabled; o.Enabled = false end
-			elseif o:IsA("BasePart") then savedTex[o] = o.Material; o.Material = Enum.Material.SmoothPlastic end
+			if o:IsDescendantOf(arrowM) or o == lineBeam then continue end
+			if isPlayerPart(o) then
+				if o:IsA("BasePart") or o:IsA("Decal") or o:IsA("Texture") then continue end
+			elseif o:IsA("BasePart") then
+				if savedParts[o] == nil then savedParts[o] = o.LocalTransparencyModifier end
+				o.LocalTransparencyModifier = 1
+			elseif o:IsA("Decal") or o:IsA("Texture") then
+				if savedTex[o] == nil then savedTex[o] = o.Transparency end
+				o.Transparency = 1
+			elseif o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") then
+				if savedTex[o] == nil then savedTex[o] = o.Enabled end
+				o.Enabled = false
+			end
 		end
+		for _, p in Players:GetPlayers() do paintCharBlack(p.Character) end
 	else
 		Lighting.GlobalShadows = savedL.Shadows ~= false
-		pcall(function() workspace.Terrain.Decoration = savedL.Decor ~= false; workspace.Terrain.WaterTransparency = 0.3 end)
+		pcall(function() workspace.Terrain.Decoration = savedL.Decor ~= false; workspace.Terrain.WaterTransparency = savedL.Water or 0.3 end)
+		for p, t in savedParts do if p and p.Parent then p.LocalTransparencyModifier = t end end
+		table.clear(savedParts)
 		for o, v in savedTex do
 			if o and o.Parent then
-				if o:IsA("BasePart") then o.Material = v
-				elseif o:IsA("Decal") or o:IsA("Texture") then o.Transparency = v
+				if o:IsA("Decal") or o:IsA("Texture") then o.Transparency = v
 				else o.Enabled = v end
 			end
 		end
 		table.clear(savedTex)
-		for p, t in savedParts do if p and p.Parent then p.LocalTransparencyModifier = t end end
-		table.clear(savedParts)
-	end
-end
-local function runIsolate()
-	if not optOn then return end
-	local hR = hunter and hunter.Character and hunter.Character:FindFirstChild("HumanoidRootPart")
-	local rR = runner and runner.Character and runner.Character:FindFirstChild("HumanoidRootPart")
-	local specR = (camMode == "runner" and rR) or (camMode == "hunter" and hR) or nil
-	if not (hR and rR) then return end
-	for _, o in workspace:GetDescendants() do
-		if o:IsA("BasePart") and not o:IsDescendantOf(arrowM) and (not hunter.Character or not o:IsDescendantOf(hunter.Character)) and (not runner.Character or not o:IsDescendantOf(runner.Character)) then
-			local nearLine = distToSeg(o.Position, hR.Position, rR.Position) <= 110
-			local nearSpec = specR and (o.Position - specR.Position).Magnitude <= 120
-			if not nearLine and not nearSpec then
-				if savedParts[o] == nil then savedParts[o] = o.LocalTransparencyModifier end
-				o.LocalTransparencyModifier = 1
-			elseif savedParts[o] ~= nil then
-				o.LocalTransparencyModifier = savedParts[o]; savedParts[o] = nil
+		for o, info in savedChars do
+			if o and o.Parent then
+				o.Color = info.c
+				o.Material = info.m
+				o.LocalTransparencyModifier = info.t
 			end
 		end
+		table.clear(savedChars)
 	end
 end
 
@@ -140,36 +157,57 @@ local function mkLbl(size, pos, parent, col)
 	l.TextTruncate = Enum.TextTruncate.AtEnd
 	return l
 end
+local function mkSearch(pos, parent)
+	local t = Instance.new("TextBox", parent)
+	t.Size, t.Position = UDim2.fromOffset(179, 24), pos
+	t.BackgroundColor3, t.TextColor3 = Color3.fromRGB(32, 35, 44), Color3.new(1, 1, 1)
+	t.PlaceholderText, t.Text = "Search player...", ""
+	t.Font, t.TextSize = Enum.Font.Gotham, 11
+	Instance.new("UICorner", t).CornerRadius = UDim.new(0, 5)
+	table.insert(hideList, t)
+	return t
+end
+local function mkList(pos, size, parent)
+	local sf = Instance.new("ScrollingFrame", parent)
+	sf.Position, sf.Size = pos, size
+	sf.BackgroundColor3, sf.BackgroundTransparency = Color3.fromRGB(14, 16, 20), 0.35
+	sf.ScrollBarThickness = 4
+	sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+	Instance.new("UICorner", sf).CornerRadius = UDim.new(0, 6)
+	local lay = Instance.new("UIListLayout", sf)
+	lay.Padding = UDim.new(0, 4)
+	table.insert(hideList, sf)
+	return sf
+end
 
 -- Full-height Left Panel (Runner)
 local leftF = mkBox(UDim2.new(0, 195, 1, -16), UDim2.new(0, 8, 0, 8))
-local rTitle = mkLbl(UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 12), leftF, Color3.fromRGB(255, 105, 105))
-local rInfo = mkLbl(UDim2.fromOffset(179, 48), UDim2.fromOffset(8, 38), leftF, Color3.fromRGB(235, 238, 245))
+local rTitle = mkLbl(UDim2.fromOffset(179, 22), UDim2.fromOffset(8, 10), leftF, Color3.fromRGB(255, 105, 105))
+local rInfo = mkLbl(UDim2.fromOffset(179, 44), UDim2.fromOffset(8, 32), leftF, Color3.fromRGB(235, 238, 245))
 rInfo.TextWrapped = true
-local rPrev = mkBtn("<", UDim2.fromOffset(30, 26), UDim2.fromOffset(8, 96), leftF)
-local rView = mkBtn("View", UDim2.fromOffset(107, 26), UDim2.fromOffset(44, 96), leftF)
-local rNext = mkBtn(">", UDim2.fromOffset(30, 26), UDim2.fromOffset(157, 96), leftF)
-local highBtn = mkBtn("Highest $", UDim2.fromOffset(179, 26), UDim2.fromOffset(8, 130), leftF, Color3.fromRGB(50, 120, 75))
-local rHlBtn = mkBtn("Runner HL: ON", UDim2.fromOffset(179, 26), UDim2.fromOffset(8, 164), leftF, Color3.fromRGB(160, 50, 50))
-local gameGuiBtn = mkBtn("Hide Game GUI", UDim2.fromOffset(179, 26), UDim2.new(0, 8, 1, -36), leftF, Color3.fromRGB(90, 60, 60))
+local rPrev = mkBtn("<", UDim2.fromOffset(30, 24), UDim2.fromOffset(8, 82), leftF)
+local rView = mkBtn("View", UDim2.fromOffset(107, 24), UDim2.fromOffset(44, 82), leftF)
+local rNext = mkBtn(">", UDim2.fromOffset(30, 24), UDim2.fromOffset(157, 82), leftF)
+local highBtn = mkBtn("Highest $ [F]", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 112), leftF, Color3.fromRGB(50, 120, 75))
+local rHlBtn = mkBtn("Runner HL: ON", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 142), leftF, Color3.fromRGB(160, 50, 50))
+local isoBtn = mkBtn("Isolate Mode [X]: OFF", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 172), leftF, Color3.fromRGB(30, 30, 38))
+local rSearch = mkSearch(UDim2.fromOffset(8, 202), leftF)
+local rList = mkList(UDim2.fromOffset(8, 232), UDim2.new(0, 179, 1, -276), leftF)
+local gameGuiBtn = mkBtn("Hide Game GUI [G]", UDim2.fromOffset(179, 24), UDim2.new(0, 8, 1, -34), leftF, Color3.fromRGB(90, 60, 60))
 
 -- Full-height Right Panel (Hunter)
 local rightF = mkBox(UDim2.new(0, 195, 1, -16), UDim2.new(1, -203, 0, 8))
-local hTitle = mkLbl(UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 12), rightF, Color3.fromRGB(100, 185, 255))
-local hInfo = mkLbl(UDim2.fromOffset(179, 36), UDim2.fromOffset(8, 38), rightF, Color3.fromRGB(235, 238, 245))
-local hPrev = mkBtn("<", UDim2.fromOffset(30, 26), UDim2.fromOffset(8, 84), rightF)
-local hView = mkBtn("View Hunter", UDim2.fromOffset(107, 26), UDim2.fromOffset(44, 84), rightF)
-local hNext = mkBtn(">", UDim2.fromOffset(30, 26), UDim2.fromOffset(157, 84), rightF)
-local arrBtn = mkBtn("Arrow: ON", UDim2.fromOffset(86, 26), UDim2.fromOffset(8, 118), rightF, Color3.fromRGB(40, 130, 80))
-local lineBtn = mkBtn("Line: ON", UDim2.fromOffset(87, 26), UDim2.fromOffset(100, 118), rightF, Color3.fromRGB(40, 130, 80))
-local hHlBtn = mkBtn("Hunter HL: ON", UDim2.fromOffset(179, 26), UDim2.fromOffset(8, 152), rightF, Color3.fromRGB(40, 100, 160))
-local optBtn = mkBtn("Optimize Both: OFF", UDim2.fromOffset(179, 26), UDim2.fromOffset(8, 186), rightF, Color3.fromRGB(70, 50, 110))
-local uiBtn = mkBtn("Hide Controls", UDim2.fromOffset(179, 26), UDim2.new(0, 8, 1, -36), rightF, Color3.fromRGB(90, 90, 100), false)
-
--- Larger 1500m Minimap
-local mapF = mkBox(UDim2.fromOffset(260, 260), UDim2.new(0.5, -130, 1, -270))
-mapF.ClipsDescendants = true
-local dots = {}
+local hTitle = mkLbl(UDim2.fromOffset(179, 22), UDim2.fromOffset(8, 10), rightF, Color3.fromRGB(100, 185, 255))
+local hInfo = mkLbl(UDim2.fromOffset(179, 32), UDim2.fromOffset(8, 34), rightF, Color3.fromRGB(235, 238, 245))
+local hPrev = mkBtn("<", UDim2.fromOffset(30, 24), UDim2.fromOffset(8, 72), rightF)
+local hView = mkBtn("View Hunter", UDim2.fromOffset(107, 24), UDim2.fromOffset(44, 72), rightF)
+local hNext = mkBtn(">", UDim2.fromOffset(30, 24), UDim2.fromOffset(157, 72), rightF)
+local arrBtn = mkBtn("Arrow: ON", UDim2.fromOffset(86, 24), UDim2.fromOffset(8, 102), rightF, Color3.fromRGB(40, 130, 80))
+local lineBtn = mkBtn("Line: ON", UDim2.fromOffset(87, 24), UDim2.fromOffset(100, 102), rightF, Color3.fromRGB(40, 130, 80))
+local hHlBtn = mkBtn("Hunter HL: ON", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 132), rightF, Color3.fromRGB(40, 100, 160))
+local hSearch = mkSearch(UDim2.fromOffset(8, 162), rightF)
+local hList = mkList(UDim2.fromOffset(8, 192), UDim2.new(0, 179, 1, -236), rightF)
+local uiBtn = mkBtn("Hide Controls [H]", UDim2.fromOffset(179, 24), UDim2.new(0, 8, 1, -34), rightF, Color3.fromRGB(90, 90, 100), false)
 
 local function refresh()
 	local plrs = Players:GetPlayers()
@@ -186,9 +224,65 @@ local function refresh()
 	elseif lp.Character then cam.CameraSubject = lp.Character:FindFirstChildOfClass("Humanoid") end
 end
 
+local function rebuildLists()
+	parseB()
+	local plrs = Players:GetPlayers()
+	local rQ = string.lower(rSearch.Text or "")
+	local hQ = string.lower(hSearch.Text or "")
+
+	for _, c in rList:GetChildren() do if c:IsA("TextButton") then c:Destroy() end end
+	for _, c in hList:GetChildren() do if c:IsA("TextButton") then c:Destroy() end end
+
+	local rSorted = table.clone(plrs)
+	table.sort(rSorted, function(a, b)
+		local ba = bounties[a.UserId] or bounties[a.Name] or 0
+		local bb = bounties[b.UserId] or bounties[b.Name] or 0
+		return ba > bb
+	end)
+	local rCount = 0
+	for _, p in rSorted do
+		if rQ == "" or string.find(string.lower(p.DisplayName .. " " .. p.Name), rQ, 1, true) then
+			rCount += 1
+			local bVal = bounties[p.UserId] or bounties[p.Name] or 0
+			local btn = mkBtn(string.format("%s (%s)", p.DisplayName, fmt(bVal)), UDim2.fromOffset(170, 24), UDim2.new(), rList, (p == runner) and Color3.fromRGB(160, 50, 50) or Color3.fromRGB(36, 40, 48), false)
+			btn.MouseButton1Click:Connect(function()
+				local idx = table.find(Players:GetPlayers(), p)
+				if idx then rIdx = idx; refresh(); rebuildLists() end
+			end)
+		end
+	end
+	rList.CanvasSize = UDim2.fromOffset(0, rCount * 28)
+
+	local hSorted = table.clone(plrs)
+	table.sort(hSorted, function(a, b) return a.DisplayName < b.DisplayName end)
+	local hCount = 0
+	for _, p in hSorted do
+		if hQ == "" or string.find(string.lower(p.DisplayName .. " " .. p.Name), hQ, 1, true) then
+			hCount += 1
+			local btn = mkBtn(p.DisplayName, UDim2.fromOffset(170, 24), UDim2.new(), hList, (p == hunter) and Color3.fromRGB(40, 100, 160) or Color3.fromRGB(36, 40, 48), false)
+			btn.MouseButton1Click:Connect(function()
+				local idx = table.find(Players:GetPlayers(), p)
+				if idx then hIdx = idx; refresh(); rebuildLists() end
+			end)
+		end
+	end
+	hList.CanvasSize = UDim2.fromOffset(0, hCount * 28)
+end
+
+local function selectHighest()
+	parseB()
+	local plrs = Players:GetPlayers()
+	local bestIdx, bestVal = rIdx, -1
+	for i, p in plrs do
+		local v = bounties[p.UserId] or bounties[p.Name] or 0
+		if v > bestVal then bestVal, bestIdx = v, i end
+	end
+	rIdx = bestIdx; refresh(); rebuildLists()
+end
+
 local function toggleGameGuis()
 	gameGuiHidden = not gameGuiHidden
-	gameGuiBtn.Text = gameGuiHidden and "Show Game GUI" or "Hide Game GUI"
+	gameGuiBtn.Text = gameGuiHidden and "Show Game GUI [G]" or "Hide Game GUI [G]"
 	gameGuiBtn.BackgroundColor3 = gameGuiHidden and Color3.fromRGB(40, 130, 80) or Color3.fromRGB(90, 60, 60)
 	pcall(function() StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, not gameGuiHidden) end)
 	if gameGuiHidden then
@@ -207,20 +301,23 @@ local function toggleGameGuis()
 	end
 end
 
-hPrev.MouseButton1Click:Connect(function() hIdx -= 1; refresh() end)
-hNext.MouseButton1Click:Connect(function() hIdx += 1; refresh() end)
-rPrev.MouseButton1Click:Connect(function() rIdx -= 1; refresh() end)
-rNext.MouseButton1Click:Connect(function() rIdx += 1; refresh() end)
-highBtn.MouseButton1Click:Connect(function()
-	parseB()
-	local plrs = Players:GetPlayers()
-	local bestIdx, bestVal = rIdx, -1
-	for i, p in plrs do
-		local v = bounties[p.UserId] or bounties[p.Name] or 0
-		if v > bestVal then bestVal, bestIdx = v, i end
-	end
-	rIdx = bestIdx; refresh()
-end)
+local function toggleIsoBtn()
+	toggleIsolate()
+	isoBtn.Text = isolateOn and "Isolate Mode [X]: ON" or "Isolate Mode [X]: OFF"
+	isoBtn.BackgroundColor3 = isolateOn and Color3.fromRGB(160, 90, 30) or Color3.fromRGB(30, 30, 38)
+end
+
+local function toggleUiBtn()
+	uiHidden = not uiHidden
+	uiBtn.Text = uiHidden and "Show Controls [H]" or "Hide Controls [H]"
+	for _, b in hideList do b.Visible = not uiHidden end
+end
+
+hPrev.MouseButton1Click:Connect(function() hIdx -= 1; refresh(); rebuildLists() end)
+hNext.MouseButton1Click:Connect(function() hIdx += 1; refresh(); rebuildLists() end)
+rPrev.MouseButton1Click:Connect(function() rIdx -= 1; refresh(); rebuildLists() end)
+rNext.MouseButton1Click:Connect(function() rIdx += 1; refresh(); rebuildLists() end)
+highBtn.MouseButton1Click:Connect(selectHighest)
 hView.MouseButton1Click:Connect(function()
 	camMode = (camMode == "hunter") and "none" or "hunter"
 	hView.BackgroundColor3 = (camMode == "hunter") and Color3.fromRGB(40, 130, 80) or Color3.fromRGB(44, 48, 58)
@@ -247,15 +344,22 @@ rHlBtn.MouseButton1Click:Connect(function()
 	rHlOn = not rHlOn; rHlBtn.Text = rHlOn and "Runner HL: ON" or "Runner HL: OFF"
 	rHlBtn.BackgroundColor3 = rHlOn and Color3.fromRGB(160, 50, 50) or Color3.fromRGB(44, 48, 58); refresh()
 end)
-optBtn.MouseButton1Click:Connect(function()
-	toggleOpt(); optBtn.Text = optOn and "Optimize Both: ON" or "Optimize Both: OFF"
-	optBtn.BackgroundColor3 = optOn and Color3.fromRGB(160, 90, 30) or Color3.fromRGB(70, 50, 110)
-	if optOn then runIsolate() end
-end)
+isoBtn.MouseButton1Click:Connect(toggleIsoBtn)
 gameGuiBtn.MouseButton1Click:Connect(toggleGameGuis)
-uiBtn.MouseButton1Click:Connect(function()
-	uiHidden = not uiHidden; uiBtn.Text = uiHidden and "Show Controls" or "Hide Controls"
-	for _, b in hideList do b.Visible = not uiHidden end
+uiBtn.MouseButton1Click:Connect(toggleUiBtn)
+rSearch:GetPropertyChangedSignal("Text"):Connect(rebuildLists)
+hSearch:GetPropertyChangedSignal("Text"):Connect(rebuildLists)
+
+UIS.InputBegan:Connect(function(input, gp)
+	if gp then return end
+	if input.KeyCode == Enum.KeyCode.Q then rIdx -= 1; refresh(); rebuildLists()
+	elseif input.KeyCode == Enum.KeyCode.E then rIdx += 1; refresh(); rebuildLists()
+	elseif input.KeyCode == Enum.KeyCode.Z then hIdx -= 1; refresh(); rebuildLists()
+	elseif input.KeyCode == Enum.KeyCode.C then hIdx += 1; refresh(); rebuildLists()
+	elseif input.KeyCode == Enum.KeyCode.F then selectHighest()
+	elseif input.KeyCode == Enum.KeyCode.H then toggleUiBtn()
+	elseif input.KeyCode == Enum.KeyCode.G then toggleGameGuis()
+	elseif input.KeyCode == Enum.KeyCode.X then toggleIsoBtn() end
 end)
 
 Run.RenderStepped:Connect(function()
@@ -279,33 +383,16 @@ Run.RenderStepped:Connect(function()
 	else
 		lineBeam.Enabled = false
 	end
-	if hR then
-		for p, d in dots do if not p.Parent then d:Destroy(); dots[p] = nil end end
-		for _, p in Players:GetPlayers() do
-			local pr = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-			local d = dots[p]
-			if not d then
-				d = Instance.new("Frame", mapF)
-				d.Size, d.AnchorPoint = UDim2.fromOffset(7, 7), Vector2.new(0.5, 0.5)
-				Instance.new("UICorner", d).CornerRadius = UDim.new(1, 0)
-				dots[p] = d
-			end
-			if pr then
-				d.Visible = true
-				local off = (pr.Position - hR.Position) / 6
-				d.Position = UDim2.new(0.5, math.clamp(off.X, -125, 125), 0.5, math.clamp(off.Z, -125, 125))
-				d.BackgroundColor3 = (p == hunter and Color3.fromRGB(80, 180, 255)) or (p == runner and Color3.fromRGB(255, 70, 70)) or Color3.fromRGB(180, 180, 190)
-			else
-				d.Visible = false
-			end
+end)
+
+task.spawn(function()
+	while task.wait(1.5) do
+		rebuildLists()
+		if isolateOn then
+			for _, p in Players:GetPlayers() do paintCharBlack(p.Character) end
 		end
 	end
 end)
 
-task.spawn(function()
-	while task.wait(0.8) do
-		if optOn then runIsolate() end
-	end
-end)
-
 refresh()
+rebuildLists()
