@@ -1,3 +1,4 @@
+-- Made by Nearflake
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local H = game:GetService("HttpService")
@@ -12,6 +13,7 @@ local hIdx, rIdx = 1, 1
 local hunter, runner = nil, nil
 local camMode = "none"
 local arrowOn, lineOn, hHlOn, rHlOn, optOn, isolateOn, uiHidden, gameGuiHidden = true, true, true, true, false, false, false, false
+local uiTrans = 0.15
 local bd, lastRaw, bounties = nil, nil, {}
 local savedParts, savedTex, savedL, savedGuis, savedChars, savedOpt = {}, {}, {}, {}, {}, {}
 
@@ -19,6 +21,16 @@ local function fmt(n)
 	n = math.max(0, math.floor(tonumber(n) or 0))
 	return "$" .. tostring(n):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
 end
+
+local function getRoot(char)
+	if not char then return nil end
+	return char:FindFirstChild("HumanoidRootPart")
+		or char:FindFirstChild("Torso")
+		or char:FindFirstChild("UpperTorso")
+		or char:FindFirstChild("Head")
+		or char.PrimaryPart
+end
+
 local function parseB()
 	if not bd or bd.Value == lastRaw then return end
 	lastRaw = bd.Value; table.clear(bounties)
@@ -160,10 +172,16 @@ local function toggleIsolate()
 		Lighting.Ambient = Color3.new(1, 1, 1)
 		Lighting.OutdoorAmbient = Color3.new(1, 1, 1)
 		pcall(function()
-			savedL.Decor = workspace.Terrain.Decoration
-			savedL.Water = workspace.Terrain.WaterTransparency
-			workspace.Terrain.Decoration = false
-			workspace.Terrain.WaterTransparency = 1
+			local tr = workspace.Terrain
+			savedL.Decor = tr.Decoration
+			savedL.Water = tr.WaterTransparency
+			savedL.WaterWave = tr.WaterWaveSize
+			savedL.WaterRef = tr.WaterReflectance
+			tr.Decoration = false
+			tr.WaterTransparency = 1
+			tr.WaterWaveSize = 0
+			tr.WaterReflectance = 0
+			tr.LocalTransparencyModifier = 1
 		end)
 		for _, o in Lighting:GetChildren() do
 			if o:IsA("Sky") then
@@ -178,6 +196,8 @@ local function toggleIsolate()
 			if o:IsDescendantOf(arrowM) or o == lineBeam then continue end
 			if isPlayerPart(o) then
 				if o:IsA("BasePart") or o:IsA("Decal") or o:IsA("Texture") then continue end
+			elseif o:IsA("Terrain") then
+				pcall(function() o.LocalTransparencyModifier = 1 end)
 			elseif o:IsA("BasePart") then
 				if savedParts[o] == nil then savedParts[o] = o.LocalTransparencyModifier end
 				o.LocalTransparencyModifier = 1
@@ -199,8 +219,12 @@ local function toggleIsolate()
 			if typeof(o) == "Instance" and o:IsA("Sky") then o.Parent = parent end
 		end
 		pcall(function()
-			workspace.Terrain.Decoration = savedL.Decor ~= false
-			workspace.Terrain.WaterTransparency = savedL.Water or 0.3
+			local tr = workspace.Terrain
+			tr.Decoration = savedL.Decor ~= false
+			tr.WaterTransparency = savedL.Water or 0.3
+			tr.WaterWaveSize = savedL.WaterWave or 0.15
+			tr.WaterReflectance = savedL.WaterRef or 1
+			tr.LocalTransparencyModifier = 0
 		end)
 		for p, t in savedParts do if p and p.Parent then p.LocalTransparencyModifier = t end end
 		table.clear(savedParts)
@@ -231,23 +255,23 @@ local hideList = {}
 
 local function mkBox(size, pos)
 	local f = Instance.new("Frame", gui)
-	f.Size, f.Position, f.BackgroundColor3, f.BackgroundTransparency = size, pos, Color3.fromRGB(20, 22, 28), 0.15
-	Instance.new("UICorner", f).CornerRadius = UDim.new(0, 8)
+	f.Size, f.Position, f.BackgroundColor3, f.BackgroundTransparency = size, pos, Color3.fromRGB(20, 22, 28), uiTrans
+	f.BorderSizePixel = 0
 	return f
 end
 local function mkBtn(txt, size, pos, parent, bg, hideable)
 	local b = Instance.new("TextButton", parent)
 	b.Text, b.Size, b.Position = txt, size, pos
 	b.BackgroundColor3 = bg or Color3.fromRGB(44, 48, 58)
+	b.BorderSizePixel = 0
 	b.TextColor3, b.Font, b.TextSize = Color3.new(1, 1, 1), Enum.Font.GothamBold, 11
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
 	if hideable ~= false then table.insert(hideList, b) end
 	return b
 end
-local function mkLbl(size, pos, parent, col)
+local function mkLbl(size, pos, parent, col, textSz)
 	local l = Instance.new("TextLabel", parent)
 	l.Size, l.Position, l.BackgroundTransparency = size, pos, 1
-	l.TextColor3, l.Font, l.TextSize, l.RichText = col or Color3.new(1, 1, 1), Enum.Font.GothamBold, 12, true
+	l.TextColor3, l.Font, l.TextSize, l.RichText = col or Color3.new(1, 1, 1), Enum.Font.GothamBold, textSz or 12, true
 	l.TextTruncate = Enum.TextTruncate.AtEnd
 	return l
 end
@@ -255,9 +279,9 @@ local function mkSearch(pos, parent)
 	local t = Instance.new("TextBox", parent)
 	t.Size, t.Position = UDim2.fromOffset(179, 24), pos
 	t.BackgroundColor3, t.TextColor3 = Color3.fromRGB(32, 35, 44), Color3.new(1, 1, 1)
+	t.BorderSizePixel = 0
 	t.PlaceholderText, t.Text = "Search player...", ""
 	t.Font, t.TextSize = Enum.Font.Gotham, 11
-	Instance.new("UICorner", t).CornerRadius = UDim.new(0, 5)
 	table.insert(hideList, t)
 	return t
 end
@@ -265,44 +289,85 @@ local function mkList(pos, size, parent)
 	local sf = Instance.new("ScrollingFrame", parent)
 	sf.Position, sf.Size = pos, size
 	sf.BackgroundColor3, sf.BackgroundTransparency = Color3.fromRGB(14, 16, 20), 0.35
+	sf.BorderSizePixel = 0
 	sf.ScrollBarThickness = 4
 	sf.CanvasSize = UDim2.new(0, 0, 0, 0)
-	Instance.new("UICorner", sf).CornerRadius = UDim.new(0, 6)
 	local lay = Instance.new("UIListLayout", sf)
-	lay.Padding = UDim.new(0, 4)
+	lay.Padding = UDim.new(0, 3)
 	table.insert(hideList, sf)
 	return sf
 end
 
 -- Full-height Left Panel (Runner)
 local leftF = mkBox(UDim2.new(0, 195, 1, -16), UDim2.new(0, 8, 0, 8))
-local rTitle = mkLbl(UDim2.fromOffset(179, 22), UDim2.fromOffset(8, 10), leftF, Color3.fromRGB(255, 105, 105))
-local rInfo = mkLbl(UDim2.fromOffset(179, 44), UDim2.fromOffset(8, 32), leftF, Color3.fromRGB(235, 238, 245))
+local lCredit = mkLbl(UDim2.fromOffset(179, 14), UDim2.fromOffset(8, 4), leftF, Color3.fromRGB(150, 160, 180), 9)
+lCredit.Text = "Made by Nearflake"
+local rTitle = mkLbl(UDim2.fromOffset(179, 20), UDim2.fromOffset(8, 18), leftF, Color3.fromRGB(255, 105, 105))
+local rInfo = mkLbl(UDim2.fromOffset(179, 42), UDim2.fromOffset(8, 38), leftF, Color3.fromRGB(235, 238, 245))
 rInfo.TextWrapped = true
-local rPrev = mkBtn("<", UDim2.fromOffset(30, 24), UDim2.fromOffset(8, 82), leftF)
-local rView = mkBtn("View", UDim2.fromOffset(107, 24), UDim2.fromOffset(44, 82), leftF)
-local rNext = mkBtn(">", UDim2.fromOffset(30, 24), UDim2.fromOffset(157, 82), leftF)
-local highBtn = mkBtn("Highest $ [F]", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 112), leftF, Color3.fromRGB(50, 120, 75))
-local rHlBtn = mkBtn("Runner HL: ON", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 142), leftF, Color3.fromRGB(160, 50, 50))
-local isoBtn = mkBtn("Isolate Mode [X]: OFF", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 172), leftF, Color3.fromRGB(30, 30, 38))
-local rSearch = mkSearch(UDim2.fromOffset(8, 202), leftF)
-local rList = mkList(UDim2.fromOffset(8, 232), UDim2.new(0, 179, 1, -276), leftF)
-local gameGuiBtn = mkBtn("Hide Game GUI [G]", UDim2.fromOffset(179, 24), UDim2.new(0, 8, 1, -34), leftF, Color3.fromRGB(90, 60, 60))
+local rPrev = mkBtn("<", UDim2.fromOffset(30, 24), UDim2.fromOffset(8, 86), leftF)
+local rView = mkBtn("View", UDim2.fromOffset(107, 24), UDim2.fromOffset(44, 86), leftF)
+local rNext = mkBtn(">", UDim2.fromOffset(30, 24), UDim2.fromOffset(157, 86), leftF)
+local highBtn = mkBtn("Highest $", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 116), leftF, Color3.fromRGB(50, 120, 75))
+local rHlBtn = mkBtn("Runner HL: ON", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 146), leftF, Color3.fromRGB(160, 50, 50))
+local isoBtn = mkBtn("Isolate Mode: OFF", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 176), leftF, Color3.fromRGB(30, 30, 38))
+local rSearch = mkSearch(UDim2.fromOffset(8, 206), leftF)
+local rList = mkList(UDim2.fromOffset(8, 236), UDim2.new(0, 179, 1, -280), leftF)
+local gameGuiBtn = mkBtn("Hide Game GUI", UDim2.fromOffset(179, 24), UDim2.new(0, 8, 1, -34), leftF, Color3.fromRGB(90, 60, 60))
 
 -- Full-height Right Panel (Hunter)
 local rightF = mkBox(UDim2.new(0, 195, 1, -16), UDim2.new(1, -203, 0, 8))
-local hTitle = mkLbl(UDim2.fromOffset(179, 22), UDim2.fromOffset(8, 10), rightF, Color3.fromRGB(100, 185, 255))
-local hInfo = mkLbl(UDim2.fromOffset(179, 32), UDim2.fromOffset(8, 34), rightF, Color3.fromRGB(235, 238, 245))
-local hPrev = mkBtn("<", UDim2.fromOffset(30, 24), UDim2.fromOffset(8, 72), rightF)
-local hView = mkBtn("View Hunter", UDim2.fromOffset(107, 24), UDim2.fromOffset(44, 72), rightF)
-local hNext = mkBtn(">", UDim2.fromOffset(30, 24), UDim2.fromOffset(157, 72), rightF)
-local arrBtn = mkBtn("Arrow: ON", UDim2.fromOffset(86, 24), UDim2.fromOffset(8, 102), rightF, Color3.fromRGB(40, 130, 80))
-local lineBtn = mkBtn("Line: ON", UDim2.fromOffset(87, 24), UDim2.fromOffset(100, 102), rightF, Color3.fromRGB(40, 130, 80))
-local hHlBtn = mkBtn("Hunter HL: ON", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 132), rightF, Color3.fromRGB(40, 100, 160))
-local optBtn = mkBtn("Optimize [O]: OFF", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 162), rightF, Color3.fromRGB(70, 50, 110))
-local hSearch = mkSearch(UDim2.fromOffset(8, 192), rightF)
-local hList = mkList(UDim2.fromOffset(8, 222), UDim2.new(0, 179, 1, -266), rightF)
-local uiBtn = mkBtn("Hide Controls [H]", UDim2.fromOffset(179, 24), UDim2.new(0, 8, 1, -34), rightF, Color3.fromRGB(90, 90, 100), false)
+local rCredit = mkLbl(UDim2.fromOffset(179, 14), UDim2.fromOffset(8, 4), rightF, Color3.fromRGB(150, 160, 180), 9)
+rCredit.Text = "Made by Nearflake"
+local hTitle = mkLbl(UDim2.fromOffset(179, 20), UDim2.fromOffset(8, 18), rightF, Color3.fromRGB(100, 185, 255))
+local hInfo = mkLbl(UDim2.fromOffset(179, 30), UDim2.fromOffset(8, 40), rightF, Color3.fromRGB(235, 238, 245))
+local hPrev = mkBtn("<", UDim2.fromOffset(30, 24), UDim2.fromOffset(8, 76), rightF)
+local hView = mkBtn("View Hunter", UDim2.fromOffset(107, 24), UDim2.fromOffset(44, 76), rightF)
+local hNext = mkBtn(">", UDim2.fromOffset(30, 24), UDim2.fromOffset(157, 76), rightF)
+local arrBtn = mkBtn("Arrow: ON", UDim2.fromOffset(86, 24), UDim2.fromOffset(8, 106), rightF, Color3.fromRGB(40, 130, 80))
+local lineBtn = mkBtn("Line: ON", UDim2.fromOffset(87, 24), UDim2.fromOffset(100, 106), rightF, Color3.fromRGB(40, 130, 80))
+local hHlBtn = mkBtn("Hunter HL: ON", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 136), rightF, Color3.fromRGB(40, 100, 160))
+local optBtn = mkBtn("Optimize: OFF", UDim2.fromOffset(179, 24), UDim2.fromOffset(8, 166), rightF, Color3.fromRGB(70, 50, 110))
+
+-- Transparency Slider
+local slLbl = mkLbl(UDim2.fromOffset(179, 14), UDim2.fromOffset(8, 195), rightF, Color3.fromRGB(200, 210, 225), 10)
+slLbl.Text = "Transparency: 15%"
+local slTrack = Instance.new("Frame", rightF)
+slTrack.Size, slTrack.Position = UDim2.fromOffset(179, 10), UDim2.fromOffset(8, 211)
+slTrack.BackgroundColor3, slTrack.BorderSizePixel = Color3.fromRGB(44, 48, 58), 0
+local slFill = Instance.new("Frame", slTrack)
+slFill.Size, slFill.BackgroundColor3, slFill.BorderSizePixel = UDim2.new(uiTrans, 0, 1, 0), Color3.fromRGB(80, 160, 255), 0
+local draggingSlider = false
+local function setAlphaFromX(xPos)
+	local rel = math.clamp((xPos - slTrack.AbsolutePosition.X) / math.max(slTrack.AbsoluteSize.X, 1), 0, 1)
+	uiTrans = rel
+	slFill.Size = UDim2.new(rel, 0, 1, 0)
+	leftF.BackgroundTransparency = rel
+	rightF.BackgroundTransparency = rel
+	slLbl.Text = string.format("Transparency: %d%%", math.floor(rel * 100))
+end
+slTrack.InputBegan:Connect(function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+		draggingSlider = true
+		setAlphaFromX(inp.Position.X)
+	end
+end)
+UIS.InputEnded:Connect(function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+		draggingSlider = false
+	end
+end)
+UIS.InputChanged:Connect(function(inp)
+	if draggingSlider and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+		setAlphaFromX(inp.Position.X)
+	end
+end)
+table.insert(hideList, slLbl)
+table.insert(hideList, slTrack)
+
+local hSearch = mkSearch(UDim2.fromOffset(8, 228), rightF)
+local hList = mkList(UDim2.fromOffset(8, 258), UDim2.new(0, 179, 1, -302), rightF)
+local uiBtn = mkBtn("Hide Controls", UDim2.fromOffset(179, 24), UDim2.new(0, 8, 1, -34), rightF, Color3.fromRGB(90, 90, 100), false)
 
 local function refresh()
 	local plrs = Players:GetPlayers()
@@ -314,8 +379,8 @@ local function refresh()
 	rLight.Parent, rLight.Adornee = (rHlOn and runner.Character) or nil, runner.Character
 	arrowM.Parent = arrowOn and workspace or nil
 	lineBeam.Enabled = lineOn
-	if camMode == "hunter" and hunter.Character then cam.CameraSubject = hunter.Character:FindFirstChildOfClass("Humanoid") or hunter.Character:FindFirstChild("HumanoidRootPart")
-	elseif camMode == "runner" and runner.Character then cam.CameraSubject = runner.Character:FindFirstChildOfClass("Humanoid") or runner.Character:FindFirstChild("HumanoidRootPart")
+	if camMode == "hunter" and hunter.Character then cam.CameraSubject = hunter.Character:FindFirstChildOfClass("Humanoid") or getRoot(hunter.Character)
+	elseif camMode == "runner" and runner.Character then cam.CameraSubject = runner.Character:FindFirstChildOfClass("Humanoid") or getRoot(runner.Character)
 	elseif lp.Character then cam.CameraSubject = lp.Character:FindFirstChildOfClass("Humanoid") end
 end
 
@@ -341,14 +406,14 @@ local function rebuildLists()
 		if rQ == "" or string.find(hay, rQ, 1, true) then
 			rCount += 1
 			local bVal = bounties[p.UserId] or bounties[p.Name] or 0
-			local btn = mkBtn(string.format("%s (%s)", p.DisplayName, fmt(bVal)), UDim2.fromOffset(170, 24), UDim2.new(), rList, (p == runner) and Color3.fromRGB(160, 50, 50) or Color3.fromRGB(36, 40, 48), false)
+			local btn = mkBtn(string.format("%s %s", p.DisplayName, fmt(bVal)), UDim2.fromOffset(170, 24), UDim2.new(), rList, (p == runner) and Color3.fromRGB(160, 50, 50) or Color3.fromRGB(36, 40, 48), false)
 			btn.MouseButton1Click:Connect(function()
 				local idx = table.find(Players:GetPlayers(), p)
 				if idx then rIdx = idx; refresh(); rebuildLists() end
 			end)
 		end
 	end
-	rList.CanvasSize = UDim2.fromOffset(0, rCount * 28)
+	rList.CanvasSize = UDim2.fromOffset(0, rCount * 27)
 
 	local hSorted = table.clone(plrs)
 	table.sort(hSorted, function(a, b) return string.lower(a.DisplayName) < string.lower(b.DisplayName) end)
@@ -364,7 +429,7 @@ local function rebuildLists()
 			end)
 		end
 	end
-	hList.CanvasSize = UDim2.fromOffset(0, hCount * 28)
+	hList.CanvasSize = UDim2.fromOffset(0, hCount * 27)
 end
 
 local function selectHighest()
@@ -380,7 +445,7 @@ end
 
 local function toggleGameGuis()
 	gameGuiHidden = not gameGuiHidden
-	gameGuiBtn.Text = gameGuiHidden and "Show Game GUI [G]" or "Hide Game GUI [G]"
+	gameGuiBtn.Text = gameGuiHidden and "Show Game GUI" or "Hide Game GUI"
 	gameGuiBtn.BackgroundColor3 = gameGuiHidden and Color3.fromRGB(40, 130, 80) or Color3.fromRGB(90, 60, 60)
 	pcall(function() StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, not gameGuiHidden) end)
 	if gameGuiHidden then
@@ -401,19 +466,19 @@ end
 
 local function toggleOptBtn()
 	toggleOpt()
-	optBtn.Text = optOn and "Optimize [O]: ON" or "Optimize [O]: OFF"
+	optBtn.Text = optOn and "Optimize: ON" or "Optimize: OFF"
 	optBtn.BackgroundColor3 = optOn and Color3.fromRGB(160, 90, 30) or Color3.fromRGB(70, 50, 110)
 end
 
 local function toggleIsoBtn()
 	toggleIsolate()
-	isoBtn.Text = isolateOn and "Isolate Mode [X]: ON" or "Isolate Mode [X]: OFF"
+	isoBtn.Text = isolateOn and "Isolate Mode: ON" or "Isolate Mode: OFF"
 	isoBtn.BackgroundColor3 = isolateOn and Color3.fromRGB(160, 90, 30) or Color3.fromRGB(30, 30, 38)
 end
 
 local function toggleUiBtn()
 	uiHidden = not uiHidden
-	uiBtn.Text = uiHidden and "Show Controls [H]" or "Hide Controls [H]"
+	uiBtn.Text = uiHidden and "Show Controls" or "Hide Controls"
 	for _, b in hideList do b.Visible = not uiHidden end
 end
 
@@ -473,15 +538,15 @@ end)
 
 Run.RenderStepped:Connect(function()
 	parseB()
-	local hR = hunter and hunter.Character and hunter.Character:FindFirstChild("HumanoidRootPart")
-	local rR = runner and runner.Character and runner.Character:FindFirstChild("HumanoidRootPart")
+	local hR = hunter and getRoot(hunter.Character)
+	local rR = runner and getRoot(runner.Character)
 	local hH = hunter and hunter.Character and hunter.Character:FindFirstChildOfClass("Humanoid")
 	local rH = runner and runner.Character and runner.Character:FindFirstChildOfClass("Humanoid")
-	local dist = (hR and rR) and math.floor((rR.Position - hR.Position).Magnitude) or 0
+	local distStr = (hR and rR) and (math.floor((rR.Position - hR.Position).Magnitude) .. "m") or "N/A"
 	local bVal = runner and (bounties[runner.UserId] or bounties[runner.Name] or 0) or 0
-	hInfo.Text = string.format("HP: %s | Dist: %dm", hH and math.floor(hH.Health) or "?", dist)
-	rInfo.Text = string.format("<font color='#5FDC7D'>%s</font>\nHP: %s | Dist: %dm", fmt(bVal), rH and math.floor(rH.Health) or "?", dist)
-	if arrowOn and hR and rR and dist > 1 then
+	hInfo.Text = string.format("HP: %s | Dist: %s", hH and math.floor(hH.Health) or "?", distStr)
+	rInfo.Text = string.format("<font color='#5FDC7D'>%s</font>\nHP: %s | Dist: %s", fmt(bVal), rH and math.floor(rH.Health) or "?", distStr)
+	if arrowOn and hR and rR and (rR.Position - hR.Position).Magnitude > 1 then
 		local dir = (rR.Position - hR.Position).Unit
 		shaft.CFrame = CFrame.lookAt(hR.Position + dir * 5.5 + Vector3.new(0, 2.5, 0), rR.Position)
 		tip.CFrame = shaft.CFrame * CFrame.new(0, 0, -2.1) * CFrame.Angles(0, math.pi, 0)
